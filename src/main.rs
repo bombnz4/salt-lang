@@ -1,12 +1,16 @@
+use ariadne::{Label, Report, ReportKind, Source};
 use lexer::Lexer;
+use span::Span;
 
 fn main() {
-    println!("What do you want to lex?: ");
-    
-    let mut input = String::new();
-    std::io::stdin().read_line(&mut input).unwrap();
+    let input = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| panic!("Missing file path"));
+    let file = std::fs::read(&input).expect("Failed to read file");
 
-    let mut lexer = Lexer::new(&input);
+    let source = String::from_utf8(file).expect("File is not valid UTF-8");
+
+    let mut lexer = Lexer::new(&source);
 
     let output = lexer.tokenize();
 
@@ -14,5 +18,35 @@ fn main() {
 
     let mut parser = parser::Parser::new(output.unwrap());
 
-    println!("{:#?}", parser.parse());
+    match parser.parse() {
+        Ok(parsed) => println!("{:#?}", parsed),
+
+        Err(errors) => {
+            let relevant_location = Span::new(
+                errors.first().unwrap().span.start(),
+                errors.last().unwrap().span.end(),
+            );
+
+            let mut report = Report::build(
+                ReportKind::Error,
+                (
+                    input.clone(),
+                    relevant_location.start()..relevant_location.end(),
+                ),
+            )
+            .with_message("An error occured while parsing:");
+
+            for err in errors.iter() {
+                report = report.with_label(
+                    Label::new((input.clone(), err.span.start()..err.span.end()))
+                        .with_message(format!("{:?}", err.error)),
+                );
+            }
+
+            report
+                .finish()
+                .print((input, Source::from(source)))
+                .unwrap();
+        }
+    };
 }

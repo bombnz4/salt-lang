@@ -18,6 +18,13 @@ pub struct Statement {
 }
 
 impl Statement {
+    pub fn new(kind: StatementKind, span: Span) -> Self {
+        Self {
+            kind,
+            span,
+        }
+    }
+
     /// Returns whether the statement can stand alone without
     /// needing to be nested inside another statement.
     /// ```

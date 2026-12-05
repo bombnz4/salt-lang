@@ -6,3 +6,5 @@ edition = "2024"
 [dependencies]
 lexer = { path = "crates/lexer" }
 parser = { path = "crates/parser" }
+span = { path = "crates/span" }
+ariadne = { version = "0.6", features = ["auto-color"] }

@@ -82,8 +82,10 @@ dependencies = [
 name = "salt-lang"
 version = "0.1.0"
 dependencies = [
+ "ariadne",
  "lexer",
  "parser",
+ "span",
 ]
 
 [[package]]

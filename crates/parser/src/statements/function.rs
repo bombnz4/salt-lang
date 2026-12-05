@@ -1,7 +1,6 @@
-use lexer::token::Token;
 
 use crate::{
-    function_header::FunctionHeader, statements::Statement,
+    block::Block, function_header::FunctionHeader,
 };
 
 #[derive(Debug)]
@@ -13,7 +12,7 @@ pub struct Function {
     /// Alternatives: "function signature"
     pub function_header: FunctionHeader,
 
-    /// The statement body parsed.
+    /// The parsed block body.
     /// ```
     /// pub fn collectRecursive(list: Vec<String>, out: Vec<Number>) -> () {
     ///     list.iter().map(|str: String| str.len()).collect()
@@ -26,6 +25,6 @@ pub struct Function {
     ///     list.iter().map(|str: String| str.len()).collect()
     /// }
     /// ```
-    /// is the statement body.
-    pub body: Vec<Statement>,
+    /// is the parsed block body.
+    pub block: Block,
 }
