@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "analyzer"
+version = "0.1.0"
+dependencies = [
+ "parser",
+ "span",
+]
+
+[[package]]
 name = "ariadne"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -82,6 +90,7 @@ dependencies = [
 name = "salt-lang"
 version = "0.1.0"
 dependencies = [
+ "analyzer",
  "ariadne",
  "lexer",
  "parser",

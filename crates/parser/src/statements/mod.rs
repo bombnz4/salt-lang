@@ -1,14 +1,16 @@
 use span::Span;
 
-use crate::statements::{function::Function, r#let::Let};
+use crate::statements::{function::Function, r#let::Let, r#struct::Struct};
 
 pub mod function;
 pub mod r#let;
+pub mod r#struct;
 
 #[derive(Debug)]
 pub enum StatementKind {
     Function(Function),
     Let(Let),
+    Struct(Struct)
 }
 
 #[derive(Debug)]

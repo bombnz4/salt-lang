@@ -1,3 +1,5 @@
+use lexer::token::Token;
+
 #[derive(Debug)]
 pub struct StringLiteral {
     /// The string contained within the delimiters.
@@ -5,5 +7,5 @@ pub struct StringLiteral {
     /// "Hello world!"
     /// ```
     /// is a string literal.
-    pub string: String,
+    pub string: Token,
 }

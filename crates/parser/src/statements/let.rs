@@ -1,6 +1,6 @@
 use lexer::token::Token;
 
-use crate::expressions::Expression;
+use crate::{expressions::Expression, patterns::Pattern};
 
 #[derive(Debug)]
 pub struct Let {
@@ -17,7 +17,7 @@ pub struct Let {
     /// let Ok(v) = self.perform() else { error() }; // Ok(v) is the pattern.
     /// let (succ, res) = pcall(fn() -> string { "success" }); // (succ, res is the pattern).
     /// ```
-    pub assign: Expression,
+    pub assign: Pattern,
 
     /// The `mut` token (if present) allowing mutability.
     /// ```

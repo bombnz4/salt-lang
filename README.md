@@ -6,6 +6,69 @@
 Unlike `roblox-ts`, `roblox-cs` or `loom`, this language is designed to give users pretty and useful syntax **without** sacrificing performance.
 Usually, syntax like this comes at a performance loss (such as):
 
+# How?
+The main goal for this project is **performance**.
+
+We achieve that by performing extreme optimisations on compile-time. We take your written code and inline as much as possible.
+This way, we can perform optimisations with inlined values (that are safe to inline) such as:
+
+```lua
+local WALK_SPEED = 16
+
+-- ... somewhere later in the code
+
+humanoid.WalkSpeed = WALK_SPEED * factor
+```
+
+can be optimized to
+
+```lua
+humanoid.WalkSpeed = 16 * factor
+```
+simply by inlining `WALK_SPEED`. This also applies for functions and function ungrouping:
+
+```lua
+local function sizeof<T>(e: T): number
+    local t = typeof(e)
+
+    if t == "string" then return #e end
+    if t == "number" then return NUM_BOUNDS(e) end
+
+    return math.huge
+end
+
+print(sizeof("Hello world!"))
+```
+
+can be optimized to
+
+```lua
+print((function<T>(e: T)
+    local t = typeof(e)
+
+    if t == "string" then return #e end
+    if t == "number" then return NUM_BOUNDS(e) end
+
+    return math.huge
+end)("Hello world!"))
+```
+
+and further to
+
+```lua
+local a1, a1_passed = nil, false
+local t = typeof(e)
+
+if t == "string" then a1, a1_passed = #e, true end
+if t == "number" then a1, a1_passed = NUM_BOUNDS(e), true end
+
+if a1_passed == false then
+    a1 = math.huge
+end
+
+print(a1)
+```
+
 ```rs
 let bits = "Hello world!".toBitsSequence();
 ```

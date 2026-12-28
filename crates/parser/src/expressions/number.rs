@@ -1,3 +1,5 @@
+use lexer::token::Token;
+
 #[derive(Debug)]
 pub struct NumberLiteral {
     /// The number (format retained), how it was originally written.
@@ -6,5 +8,5 @@ pub struct NumberLiteral {
     /// 0x400
     /// ```
     /// will be retained as-is.
-    pub number: String,
+    pub number: Token,
 }

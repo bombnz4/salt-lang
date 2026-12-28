@@ -7,4 +7,5 @@ edition = "2024"
 lexer = { path = "crates/lexer" }
 parser = { path = "crates/parser" }
 span = { path = "crates/span" }
+analyzer = { path = "crates/analyzer" }
 ariadne = { version = "0.6", features = ["auto-color"] }

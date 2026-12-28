@@ -1,6 +1,7 @@
 use lexer::token::Token;
+use span::Span;
 
-use crate::{types::Type, visibility_modifier::VisibilityModifier};
+use crate::{safety_modifier::SafetyModifier, types::Type, visibility_modifier::VisibilityModifier};
 
 #[derive(Debug)]
 pub struct FnArg {
@@ -34,6 +35,13 @@ pub struct FunctionHeader {
     /// ```
     /// `pub` means scripts that import this crate can see the function.
     pub visibility_modifier: VisibilityModifier,
+
+    /// The optional safety modifier which determines if a function is potentially unstable.
+    /// ```
+    /// pub unsafe fn collectRecursive()
+    /// ```
+    /// `unsafe` means this function can potentially return unsafe values or perform unsafe instructions.
+    pub safety_modifier: SafetyModifier,
 
     /// The function name.
     /// ```
@@ -69,4 +77,25 @@ pub struct FunctionHeader {
     /// ```
     /// `()` (unit type) is the specified return type. Non-specified return types default to the unit type (`()`).
     pub output_type: Option<Type>,
+}
+
+impl FunctionHeader {
+    /// Returns the span of the function header.
+    pub fn span(&self) -> Span {
+        let start = if let VisibilityModifier::Public(ref token) = self.visibility_modifier {
+            token.span.start()
+        } else if let SafetyModifier::Unsafe(ref token) = self.safety_modifier {
+            token.span.start()
+        } else {
+            self.fn_keyword.span.start()
+        };
+
+        let end = if let Some(ref ty) = self.output_type {
+            ty.span.end()
+        } else {
+            self.closing_brace.span.end()
+        };
+
+        Span::new(start, end)
+    }
 }

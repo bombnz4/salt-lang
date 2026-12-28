@@ -11,7 +11,7 @@ pub mod token;
 const KEYWORDS: &[&str] = &[
     "let", "mut", "const", "self", "while", "fn", "if", "else", "return", "break", "continue",
     "loop", "for", "in", "match", "struct", "enum", "impl", "trait", "pub", "use", "mod", "as",
-    "type", "where", "true", "false", "null", "static", "async", "await", "move", "ref",
+    "type", "where", "true", "false", "null", "static", "async", "await", "move", "ref", "unsafe",
 ];
 
 /// Operators are ordered from longest to shortest.
@@ -290,6 +290,8 @@ impl Lexer {
 
                 let kind = if KEYWORDS.contains(&word.as_str()) {
                     TokenKind::Keyword(word)
+                } else if word.len() == 1 && word == "_" {
+                    TokenKind::Wildcard
                 } else {
                     TokenKind::Identifier(word)
                 };
@@ -369,6 +371,11 @@ impl Lexer {
                 TokenKind::Unknown,
             ));
         }
+
+        tokens.push(Token::new(
+            Span::new(self.position, self.position),
+            TokenKind::EOF,
+        ));
 
         if errors.len() > 0 {
             Err(errors)

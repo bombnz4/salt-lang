@@ -1,19 +1,19 @@
-use core::num;
-
 use lexer::token::{Token, TokenKind};
 use span::Span;
 
 use crate::{
-    block::Block,
-    expressions::{
-        Expression, ExpressionKind, call::Call, identifier::Identifier, number::NumberLiteral,
-        slice::Slice, string::StringLiteral, tuple::Tuple, unit::Unit, wildcard::Wildcard,
-    },
-    function_header::{FnArg, FunctionHeader},
-    parse_error::{ParserError, ParserErrorCollected, ParserErrorType},
-    statements::{Statement, StatementKind, function::Function, r#let::Let},
-    types::{Type, TypeKind, simpleton::Simpleton},
-    visibility_modifier::VisibilityModifier,
+    block::Block, expressions::{
+        Expression, ExpressionKind,
+        call::Call,
+        identifier::Identifier,
+        number::NumberLiteral,
+        path::{Path, PathIndice},
+        slice::Slice,
+        string::StringLiteral,
+        tuple::Tuple,
+        unit::Unit,
+        wildcard::Wildcard,
+    }, function_header::{FnArg, FunctionHeader}, parse_error::{ParserError, ParserErrorCollected, ParserErrorType}, patterns::{Pattern, PatternKind, ident::IdentPat, tuple::TuplePat}, safety_modifier::SafetyModifier, statements::{Statement, StatementKind, function::Function, r#let::Let, r#struct::{Struct, StructEntry}}, tree::SyntaxTree, types::{Type, TypeKind, simpleton::Simpleton, slice::SliceType, unsafe_type::UnsafeType}, visibility_modifier::VisibilityModifier,
 };
 
 pub mod block;
@@ -21,7 +21,10 @@ pub mod expression_tags;
 pub mod expressions;
 pub mod function_header;
 pub mod parse_error;
+pub mod patterns;
+pub mod safety_modifier;
 pub mod statements;
+pub mod tree;
 pub mod types;
 pub mod visibility_modifier;
 
@@ -42,7 +45,10 @@ impl Parser {
         self.input_tokens
             .get(self.position)
             .ok_or(vec![ParserError::new(
-                Span::new(self.input_tokens.len(), self.input_tokens.len()),
+                match self.input_tokens.last() {
+                    Some(t) => t.span.clone(),
+                    None => Span::new(0, 0),
+                },
                 ParserErrorType::UnexpectedEOF,
             )])
     }
@@ -64,9 +70,24 @@ impl Parser {
         self.position += 1;
 
         self.input_tokens.get(position).ok_or(vec![ParserError::new(
-            Span::new(self.input_tokens.len(), self.input_tokens.len()),
+            match self.input_tokens.last() {
+                Some(t) => t.span.clone(),
+                None => Span::new(0, 0),
+            },
             ParserErrorType::UnexpectedEOF,
         )])
+    }
+
+    fn after(&mut self, amount: usize) -> Result<&Token, ParserErrorCollected> {
+        self.input_tokens
+            .get(self.position + amount)
+            .ok_or(vec![ParserError::new(
+                match self.input_tokens.last() {
+                    Some(t) => t.span.clone(),
+                    None => Span::new(0, 0),
+                },
+                ParserErrorType::UnexpectedEOF,
+            )])
     }
 
     fn ahead(&self) -> Option<&Token> {
@@ -178,6 +199,96 @@ impl Parser {
         })
     }
 
+    pub fn parse_identifier_pat(&mut self) -> Result<Pattern, ParserErrorCollected> {
+        let start_pos = self.position;
+        let ident_token = self.next()?.clone();
+
+        if !matches!(ident_token.kind, TokenKind::Identifier(..)) {
+            return Err(vec![ParserError::new(
+                ident_token.span.clone(),
+                ParserErrorType::ExpectedToken(
+                    "identifier".to_string(),
+                    format!("{}", ident_token),
+                ),
+            )]);
+        }
+
+        let mut colon_token = None;
+        let mut ident_type = None;
+
+        if let Ok(t) = self.current()
+            && let TokenKind::Symbol(ref symbol) = t.kind
+            && symbol == ":"
+        {
+            colon_token = Some(self.next()?.clone());
+            ident_type = Some(self.parse_type()?);
+        }
+
+        Ok(Pattern::new(
+            Span::new(start_pos, self.position),
+            PatternKind::Ident(IdentPat {
+                ident_token,
+                colon_token,
+                ident_type,
+            }),
+        ))
+    }
+
+    pub fn parse_tuple_pat(&mut self) -> Result<Pattern, ParserErrorCollected> {
+        let start_pos = self.position;
+        let opening_paren_token = self.expect_delim(String::from("("), None)?.clone();
+        let mut elements = Vec::new();
+
+        loop {
+            if let TokenKind::Delim(ref delim) = self.current()?.kind
+                && delim == ")"
+            {
+                break;
+            }
+
+            elements.push(self.parse_pat()?);
+
+            if let TokenKind::Symbol(ref symbol) = self.current()?.kind
+                && symbol == ","
+            {
+                self.change_position(1);
+            } else {
+                break;
+            }
+        }
+
+        let closing_paren_token = self.expect_delim(String::from(")"), None)?.clone();
+
+        Ok(Pattern::new(
+            Span::new(start_pos, self.position),
+            PatternKind::Tuple(TuplePat {
+                opening_paren_token,
+                elements,
+                closing_paren_token,
+            }),
+        ))
+    }
+
+    pub fn parse_pat(&mut self) -> Result<Pattern, ParserErrorCollected> {
+        let current = self.current()?;
+
+        match current.kind {
+            TokenKind::Delim(ref delim) => match delim.as_str() {
+                "(" => self.parse_tuple_pat(),
+                _ => Err(vec![ParserError::new(
+                    current.span.clone(),
+                    ParserErrorType::UnexpectedToken(format!("{}", current)),
+                )]),
+            },
+
+            TokenKind::Identifier(_) => self.parse_identifier_pat(),
+            _ => Err(vec![ParserError::new(
+                current.span.clone(),
+                ParserErrorType::UnexpectedToken(format!("{}", current)),
+            )]),
+        }
+    }
+
     pub fn parse_let_statement(&mut self) -> Result<Let, ParserErrorCollected> {
         let let_token = self.parse_keyword(Some("let".to_string()))?.clone();
         let mut mut_token: Option<Token> = None;
@@ -193,7 +304,7 @@ impl Parser {
         }
 
         let assign = Self::describe_error(
-            self.parse_expression(),
+            self.parse_pat(),
             ParserErrorType::ErrorWhile("parsing assign value".to_string()),
         )?;
 
@@ -237,6 +348,19 @@ impl Parser {
         Ok(VisibilityModifier::Default)
     }
 
+    pub fn parse_safety_modifier(&mut self) -> Result<SafetyModifier, ParserErrorCollected> {
+        if let Ok(token) = self.current()
+            && let TokenKind::Keyword(ref keyword) = token.kind
+            && keyword == "unsafe"
+        {
+            let token = token.clone();
+            self.change_position(1);
+            return Ok(SafetyModifier::Unsafe(token));
+        }
+
+        Ok(SafetyModifier::Default)
+    }
+
     pub fn parse_primary_type(&mut self) -> Result<Type, ParserErrorCollected> {
         let token = self.next()?;
 
@@ -248,6 +372,29 @@ impl Parser {
                 token.span.clone(),
             )),
 
+            TokenKind::Delim(ref delim) => match delim.as_str() {
+                "[" => {
+                    let cloned = token.clone();
+                    let ty = self.parse_type()?;
+                    let closing_bracket = self.expect_delim(String::from("]"), None)?;
+                    let span = Span::new(cloned.span.start(), closing_bracket.span.end());
+
+                    Ok(Type::new(
+                        TypeKind::Slice(SliceType {
+                            opening_bracket_token: cloned.clone(),
+                            element_type: Box::new(ty),
+                            closing_bracket_token: closing_bracket.clone(),
+                        }),
+                        span,
+                    ))
+                }
+
+                _ => Err(vec![ParserError::new(
+                    token.span.clone(),
+                    ParserErrorType::UnexpectedToken(format!("{}", token)),
+                )]),
+            },
+
             _ => Err(vec![ParserError::new(
                 token.span.clone(),
                 ParserErrorType::UnexpectedToken(format!("{}", token)),
@@ -255,8 +402,29 @@ impl Parser {
         }
     }
 
-    pub fn parse_type(&mut self) -> Result<Type, ParserErrorCollected> {
+    pub fn parse_unsafe_type(&mut self) -> Result<Type, ParserErrorCollected> {
+        if let Ok(token) = self.current()
+            && let TokenKind::Op(ref op) = token.kind
+            && op == "*"
+        {
+            let start_pos = self.position;
+            let asterisk_token = self.next()?.clone();
+            let primary_type = self.parse_primary_type()?;
+
+            return Ok(Type::new(
+                TypeKind::Unsafe(UnsafeType {
+                    asterisk_token,
+                    ty: Box::new(primary_type),
+                }),
+                Span::new(start_pos, self.position),
+            ));
+        }
+
         self.parse_primary_type()
+    }
+
+    pub fn parse_type(&mut self) -> Result<Type, ParserErrorCollected> {
+        self.parse_unsafe_type()
     }
 
     pub fn parse_fn_arg(&mut self) -> Result<FnArg, ParserErrorCollected> {
@@ -309,8 +477,11 @@ impl Parser {
         })
     }
 
-    pub fn parse_function_header(&mut self) -> Result<FunctionHeader, ParserErrorCollected> {
-        let visibility_modifier = self.parse_visibility_modifier()?;
+    pub fn parse_function_header(
+        &mut self,
+        visibility_modifier: VisibilityModifier,
+    ) -> Result<FunctionHeader, ParserErrorCollected> {
+        let safety_modifier = self.parse_safety_modifier()?;
 
         let fn_token = self.parse_keyword(Some("fn".to_string()))?.clone();
 
@@ -372,6 +543,7 @@ impl Parser {
             name: name_token,
             fn_keyword: fn_token,
             visibility_modifier,
+            safety_modifier,
             opening_brace,
             parameters,
             closing_brace,
@@ -379,14 +551,129 @@ impl Parser {
         })
     }
 
-    pub fn parse_function(&mut self) -> Result<Function, ParserErrorCollected> {
-        let header = self.parse_function_header()?;
+    pub fn parse_function(
+        &mut self,
+        visibility_modifier: VisibilityModifier,
+    ) -> Result<Function, ParserErrorCollected> {
+        let header = self.parse_function_header(visibility_modifier)?;
         let block = self.parse_block()?;
 
         Ok(Function {
             function_header: header,
             block,
         })
+    }
+
+    pub fn parse_struct_decleration(&mut self) -> Result<Statement, ParserErrorCollected> {
+        let visibility_modifier = self.parse_visibility_modifier()?;
+
+        if let Ok(tok) = self.current()
+            && let TokenKind::Keyword(k) = &tok.kind
+            && k == "struct"
+        {
+            let kword = self.next()?.clone();
+            let struct_name = self.next()?.clone();
+
+            if !matches!(struct_name.kind, TokenKind::Identifier(_)) {
+                return Err(vec![ParserError::new(
+                    struct_name.span.clone(),
+                    ParserErrorType::ExpectedToken(
+                        "valid struct name (identifier)".to_string(),
+                        struct_name.to_string(),
+                    ),
+                )]);
+            }
+
+            if self
+                .current()
+                .is_ok_and(|t| matches!(t.kind, TokenKind::Delim(ref delim) if delim == "{"))
+            {
+                let opening_brace_token = self.expect_delim("{".to_string(), None)?.clone();
+                let mut fields = Vec::new();
+
+                loop {
+                    if let Ok(tok) = self.current()
+                        && let TokenKind::Delim(ref delim) = tok.kind
+                        && delim == "}"
+                    {
+                        break;
+                    }
+
+                    let visibility_modifier = self.parse_visibility_modifier()?;
+
+                    let entry_name = self.next()?.clone();
+
+                    if !matches!(entry_name.kind, TokenKind::Identifier(_)) {
+                        return Err(vec![ParserError::new(
+                            entry_name.span.clone(),
+                            ParserErrorType::ExpectedToken(
+                                "valid struct entry name (identifier)".to_string(),
+                                entry_name.to_string(),
+                            ),
+                        )]);
+                    }
+
+                    let colon_token = self.expect_symbol(":".to_string(), None)?.clone();
+                    let ty = self.parse_type()?;
+
+                    fields.push(StructEntry {
+                        visibility_modifier,
+                        entry_name,
+                        colon_token,
+                        entry_type: ty,
+                    });
+
+                    if let TokenKind::Symbol(ref symbol) = self.current()?.kind && symbol == "," {
+                        self.change_position(1);
+                    } else {
+                        break;
+                    }
+                }
+
+                let closing_token = self.expect_delim("}".to_string(), None)?.clone();
+                let span = Span::new(
+                        match visibility_modifier {
+                            VisibilityModifier::Public(ref pub_kword) => pub_kword.span.start(),
+                            _ => struct_name.span.start(),
+                        },
+                        struct_name.span.end(),
+                    );
+
+                return Ok(Statement::new(
+                    StatementKind::Struct(Struct {
+                        visibility_modifier,
+                        struct_keyword: kword,
+                        struct_name,
+                        opening_brace_token: Some(opening_brace_token),
+                        closing_brace_token: Some(closing_token),
+                        entries: Vec::new(),
+                    }),
+                    span,
+                ));
+            } else {
+                let span = Span::new(
+                        match visibility_modifier {
+                            VisibilityModifier::Public(ref pub_kword) => pub_kword.span.start(),
+                            _ => struct_name.span.start(),
+                        },
+                        struct_name.span.end(),
+                    );
+
+                return Ok(Statement::new(
+                    StatementKind::Struct(Struct {
+                        visibility_modifier,
+                        struct_keyword: kword,
+                        struct_name,
+                        opening_brace_token: None,
+                        closing_brace_token: None,
+                        entries: Vec::new(),
+                    }),
+                    span,
+                ));
+            }
+        }
+
+        return self.parse_function_statement(visibility_modifier);
     }
 
     pub fn parse_statement(&mut self) -> Result<Statement, ParserErrorCollected> {
@@ -406,8 +693,11 @@ impl Parser {
         }
     }
 
-    pub fn parse_function_statement(&mut self) -> Result<Statement, ParserErrorCollected> {
-        let function = self.parse_function()?;
+    pub fn parse_function_statement(
+        &mut self,
+        visibility_modifier: VisibilityModifier,
+    ) -> Result<Statement, ParserErrorCollected> {
+        let function = self.parse_function(visibility_modifier)?;
 
         let start_span = match &function.function_header.visibility_modifier {
             VisibilityModifier::Default => &function.function_header.fn_keyword.span,
@@ -424,19 +714,20 @@ impl Parser {
 
         match &token.kind {
             TokenKind::Keyword(keyword) if keyword == "pub" => {
-                if let Some(next) = self.ahead()
-                    && matches!(&next.kind, TokenKind::Keyword(k) if k == "fn")
-                {
-                    return self.parse_function_statement();
-                }
+                // if let Some(next) = self.ahead()
+                //     && (matches!(&next.kind, TokenKind::Keyword(k) if k == "fn") || matches!(&self.after(2)?.kind, TokenKind::Keyword(k) if k == "fn"))
+                // {
+                //     let visibility_modifier = self.parse_visibility_modifier()?;
 
-                Err(vec![ParserError::new(
-                    token.span.clone(),
-                    ParserErrorType::UnexpectedToken(format!("{}", token)),
-                )])
+                //     return self.parse_function_statement(visibility_modifier);
+                // }
+
+                return self.parse_struct_decleration();
             }
 
-            TokenKind::Keyword(keyword) if keyword == "fn" => self.parse_function_statement(),
+            TokenKind::Keyword(keyword) if keyword == "fn" => {
+                self.parse_function_statement(VisibilityModifier::Default)
+            }
 
             _ => Err(vec![ParserError::new(
                 token.span.clone(),
@@ -446,7 +737,7 @@ impl Parser {
     }
 
     pub fn parse_function_call(&mut self) -> Result<Expression, ParserErrorCollected> {
-        let mut caller = self.parse_primary_expression()?;
+        let mut caller = self.parse_path()?;
 
         while let Ok(token) = self.current()
             && let TokenKind::Delim(ref delim) = token.kind
@@ -489,6 +780,96 @@ impl Parser {
         }
 
         Ok(caller)
+    }
+
+    pub fn parse_path(&mut self) -> Result<Expression, ParserErrorCollected> {
+        let start_pos = self.position;
+        let mut segments = Vec::new();
+
+        while self.current().is_ok()
+            && (matches!(self.current().unwrap().kind, TokenKind::Identifier(_))
+                || (matches!(self.current().unwrap().kind, TokenKind::Op(ref op) if op == "::")))
+        {
+            let ident_token = self.next().cloned()?;
+            let mut colon_token = None;
+
+            if let Ok(token) = self.current()
+                && let TokenKind::Op(ref op) = token.kind
+                && op == "::"
+            {
+                colon_token = Some(token.clone());
+
+                self.change_position(1);
+            }
+
+            let mut open_token = None;
+            let mut close_token = None;
+            let mut type_arguments = Vec::new();
+
+            if let Ok(token) = self.current().cloned()
+                && let TokenKind::Op(ref delim) = token.kind
+                && delim == "<"
+            {
+                self.change_position(1);
+
+                open_token = Some(token);
+
+                loop {
+                    if let TokenKind::Op(ref delim) = self.current()?.kind
+                        && delim == ">"
+                    {
+                        break;
+                    }
+
+                    type_arguments.push(self.parse_type()?);
+
+                    if let TokenKind::Symbol(ref symbol) = self.current()?.kind
+                        && symbol == ","
+                    {
+                        self.change_position(1);
+                    } else {
+                        break;
+                    }
+                }
+
+                close_token = Some(self.next().cloned()?)
+            }
+
+            segments.push(PathIndice {
+                opening_angular_bracket_token: open_token,
+                closing_angular_bracket_token: close_token,
+                segment_name: ident_token.clone(),
+                type_arguments: type_arguments,
+                colon_token,
+            });
+        }
+
+        if segments.len() <= 0 {
+            self.parse_primary_expression()
+        } else if segments.len() == 1
+            && let Some(e) = segments.get(0)
+            && let PathIndice {
+                opening_angular_bracket_token: None,
+                closing_angular_bracket_token: None,
+                segment_name: n,
+                type_arguments: _,
+                colon_token: None,
+            } = e
+        {
+            Ok(Expression::new(
+                Span::new(start_pos, self.position),
+                ExpressionKind::Identifier(Identifier {
+                    ident_token: n.clone(),
+                }),
+            ))
+        } else {
+            Ok(Expression::new(
+                Span::new(start_pos, self.position),
+                ExpressionKind::Path(Path {
+                    path_indices: segments,
+                }),
+            ))
+        }
     }
 
     pub fn parse_expression(&mut self) -> Result<Expression, ParserErrorCollected> {
@@ -615,25 +996,21 @@ impl Parser {
                 )]),
             },
 
-            TokenKind::Number(ref number) => {
+            TokenKind::Number(_) => {
                 self.change_position(1);
 
                 Ok(Expression::new(
-                    current.span,
-                    ExpressionKind::NumberLiteral(NumberLiteral {
-                        number: number.to_string(),
-                    }),
+                    current.span.clone(),
+                    ExpressionKind::NumberLiteral(NumberLiteral { number: current }),
                 ))
             }
 
-            TokenKind::String(ref string) => {
+            TokenKind::String(_) => {
                 self.change_position(1);
 
                 Ok(Expression::new(
-                    current.span,
-                    ExpressionKind::StringLiteral(StringLiteral {
-                        string: string.to_string(),
-                    }),
+                    current.span.clone(),
+                    ExpressionKind::StringLiteral(StringLiteral { string: current }),
                 ))
             }
 
@@ -644,7 +1021,15 @@ impl Parser {
         }
     }
 
-    pub fn parse(&mut self) -> Result<Statement, ParserErrorCollected> {
-        self.parse_top_level_statement()
+    pub fn parse(&mut self) -> Result<SyntaxTree, ParserErrorCollected> {
+        let mut statements = Vec::new();
+
+        while let Ok(curr) = self.current()
+            && !matches!(curr.kind, TokenKind::EOF)
+        {
+            statements.push(self.parse_top_level_statement()?);
+        }
+
+        Ok(SyntaxTree { statements })
     }
 }
